@@ -9,7 +9,9 @@ import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import java.util.List;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
@@ -106,6 +108,42 @@ public class LiquidGlassHelper {
 
     public static Drawable createPrismaticGlassDrawable(Context ctx, float radiusDp, int fillColor) {
         return new SpecularGlassDrawable(dp(ctx, radiusDp), fillColor, true, true, dp(ctx, 1.5f));
+    }
+
+
+    public static Drawable createFolderPreviewDrawable(Context ctx, List<AppInfo> apps) {
+        Drawable glassBg = createPrismaticGlassDrawable(ctx, 14f, Color.argb(105, 255, 255, 255));
+        float pad = dp(ctx, 5f);
+        float gap = dp(ctx, 2.5f);
+        return new Drawable() {
+            @Override
+            public void draw(@NonNull Canvas canvas) {
+                Rect b = getBounds();
+                glassBg.setBounds(b);
+                glassBg.draw(canvas);
+                if (apps == null || apps.isEmpty()) return;
+                float innerW = b.width() - pad * 2f;
+                float innerH = b.height() - pad * 2f;
+                float cellW = (innerW - gap * 2f) / 3f;
+                float cellH = (innerH - gap * 2f) / 3f;
+                int count = Math.min(9, apps.size());
+                for (int i = 0; i < count; i++) {
+                    Drawable ic = apps.get(i).icon;
+                    if (ic == null) continue;
+                    int col = i % 3;
+                    int row = i / 3;
+                    int left = Math.round(b.left + pad + col * (cellW + gap));
+                    int top = Math.round(b.top + pad + row * (cellH + gap));
+                    int right = Math.round(left + cellW);
+                    int bottom = Math.round(top + cellH);
+                    ic.setBounds(left, top, right, bottom);
+                    ic.draw(canvas);
+                }
+            }
+            @Override public void setAlpha(int alpha) { glassBg.setAlpha(alpha); }
+            @Override public void setColorFilter(@Nullable ColorFilter cf) { glassBg.setColorFilter(cf); }
+            @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
     }
 
     static class SpecularGlassDrawable extends Drawable {

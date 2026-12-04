@@ -1,6 +1,12 @@
 package com.roxcb.ios;
 
 import android.app.ActivityOptions;
+import android.app.AlertDialog;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.Set;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -57,6 +63,7 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
     private final List<AppInfo> allApps = new ArrayList<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private boolean isEditMode = false;
+    private String currentOpenFolderName = null;
     private boolean torchOn = false;
     private float downX, downY;
     private boolean gestureHandled = false;
@@ -168,7 +175,8 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
 
         RecyclerView folderRv = findViewById(R.id.folderRecycler);
         folderRv.setLayoutManager(new GridLayoutManager(this, 3));
-        folderAdapter = new HomePageAdapter.GridAppAdapter(this, new ArrayList<>(), null);
+        folderAdapter = new HomePageAdapter.GridAppAdapter(this, new ArrayList<>(), this, false, true);
+        folderTitle.setOnClickListener(v -> promptRenameCurrentFolder());
         folderRv.setAdapter(folderAdapter);
 
         RecyclerView searchRv = findViewById(R.id.searchRecycler);
@@ -359,22 +367,32 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
                 });
             }
 
-            List<AppInfo> toolsApps = new ArrayList<>();
+            Map<String, AppInfo> pkgMap = new HashMap<>();
+            for (AppInfo a : loaded) pkgMap.put(a.packageName, a);
+
+            LinkedHashMap<String, List<String>> folderDefs = loadFolderDefs(loaded);
+            Set<String> inAnyFolder = new HashSet<>();
+            List<AppInfo> folderItems = new ArrayList<>();
+            for (Map.Entry<String, List<String>> en : folderDefs.entrySet()) {
+                List<AppInfo> fApps = new ArrayList<>();
+                for (String pkg : en.getValue()) {
+                    AppInfo found = pkgMap.get(pkg);
+                    if (found != null) {
+                        fApps.add(found);
+                        inAnyFolder.add(pkg);
+                    }
+                }
+                if (!fApps.isEmpty()) folderItems.add(new AppInfo(en.getKey(), fApps));
+            }
+
             List<AppInfo> mainGridApps = new ArrayList<>();
             for (AppInfo a : loaded) {
-                String low = (a.label + " " + a.packageName).toLowerCase(Locale.getDefault());
-                if (toolsApps.size() < 9 && (low.contains("setting") || low.contains("calc")
-                        || low.contains("clock") || low.contains("file") || low.contains("termux")
-                        || low.contains("tool") || low.contains("note"))) {
-                    toolsApps.add(a);
-                } else {
-                    mainGridApps.add(a);
-                }
+                if (!inAnyFolder.contains(a.packageName)) mainGridApps.add(a);
             }
 
             List<List<AppInfo>> pages = new ArrayList<>();
             List<AppInfo> page1 = new ArrayList<>();
-            if (!toolsApps.isEmpty()) page1.add(new AppInfo("Tools", toolsApps));
+            page1.addAll(folderItems);
             int idx = 0;
             while (idx < mainGridApps.size() && page1.size() < 25) {
                 page1.add(mainGridApps.get(idx++));
@@ -556,6 +574,7 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
 
     @Override
     public void onFolderClicked(AppInfo folder, View anchor) {
+        currentOpenFolderName = folder.label;
         folderTitle.setText(folder.label);
         folderAdapter.updateItems(folder.folderApps);
         openOverlay(folderOverlay, false);

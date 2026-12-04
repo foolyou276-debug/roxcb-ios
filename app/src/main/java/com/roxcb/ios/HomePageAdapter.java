@@ -6,7 +6,6 @@ import android.app.ActivityOptions;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.net.Uri;
 import android.provider.Settings;
 import android.view.HapticFeedbackConstants;
@@ -36,6 +35,8 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
         void onFolderClicked(AppInfo folder, View anchor);
         void onEmptyLongPress();
         void onOrderChanged(List<List<AppInfo>> updatedPages);
+        void onAddToFolderRequested(AppInfo app);
+        void onRemoveFromFolderRequested(AppInfo app);
     }
 
     private final Context context;
@@ -84,7 +85,7 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
     @Override
     public void onBindViewHolder(@NonNull PageHolder holder, int position) {
         List<AppInfo> pageItems = pages.get(position);
-        GridAppAdapter adapter = new GridAppAdapter(context, pageItems, listener, editMode);
+        GridAppAdapter adapter = new GridAppAdapter(context, pageItems, listener, editMode, false);
 
         ItemTouchHelper.SimpleCallback dragCb = new ItemTouchHelper.SimpleCallback(
                 ItemTouchHelper.UP | ItemTouchHelper.DOWN | ItemTouchHelper.LEFT | ItemTouchHelper.RIGHT, 0) {
@@ -108,7 +109,6 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
                 Collections.swap(pageItems, from, to);
                 adapter.notifyItemMoved(from, to);
 
-                // Neighbor swap elastic pulse + subtle haptic tick
                 target.itemView.setScaleX(0.90f);
                 target.itemView.setScaleY(0.90f);
                 LiquidGlassHelper.springScale(target.itemView, 1.0f,
@@ -129,7 +129,6 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
                     if (viewHolder instanceof GridAppAdapter.AppHolder) {
                         ((GridAppAdapter.AppHolder) viewHolder).pauseJiggle();
                     }
-                    // 1. PICKUP ANIMATION: Spring lift + elevation + haptic
                     viewHolder.itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                     viewHolder.itemView.setElevation(28f);
                     viewHolder.itemView.setAlpha(0.94f);
@@ -144,7 +143,6 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
                                     float dX, float dY, int actionState, boolean isCurrentlyActive) {
                 super.onChildDraw(c, recyclerView, viewHolder, dX, dY, actionState, isCurrentlyActive);
                 if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && isCurrentlyActive) {
-                    // 2. MOVE ANIMATION: Dynamic velocity tilt/sway as you drag left/right
                     float vx = dX - lastDx;
                     lastDx = dX;
                     float targetTilt = Math.max(-11f, Math.min(11f, vx * 0.65f));
@@ -156,7 +154,6 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
             @Override
             public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder viewHolder) {
                 super.clearView(rv, viewHolder);
-                // 3. DROP ANIMATION: Cushion squish + spring settle bounce + rotation reset
                 viewHolder.itemView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 viewHolder.itemView.setElevation(0f);
                 viewHolder.itemView.setAlpha(1.0f);
@@ -208,17 +205,20 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
         private final List<AppInfo> items;
         private final OnAppActionListener listener;
         private final boolean editMode;
+        private final boolean inFolder;
         private ItemTouchHelper touchHelper;
 
         public GridAppAdapter(Context context, List<AppInfo> items, OnAppActionListener listener) {
-            this(context, items, listener, false);
+            this(context, items, listener, false, false);
         }
 
-        public GridAppAdapter(Context context, List<AppInfo> items, OnAppActionListener listener, boolean editMode) {
+        public GridAppAdapter(Context context, List<AppInfo> items, OnAppActionListener listener,
+                              boolean editMode, boolean inFolder) {
             this.context = context;
             this.items = items;
             this.listener = listener;
             this.editMode = editMode;
+            this.inFolder = inFolder;
         }
 
         public void setTouchHelper(ItemTouchHelper helper) {
@@ -260,9 +260,8 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
 
             if (app.isFolder) {
                 h.icon.setImageDrawable(null);
-                h.icon.setBackground(LiquidGlassHelper.createPrismaticGlassDrawable(
-                        context, 14f, Color.argb(105, 255, 255, 255)));
-                h.folderGlyph.setVisibility(View.VISIBLE);
+                h.icon.setBackground(LiquidGlassHelper.createFolderPreviewDrawable(context, app.folderApps));
+                h.folderGlyph.setVisibility(View.GONE);
                 h.badge.setVisibility(View.GONE);
                 h.itemView.setOnClickListener(v -> {
                     if (!editMode && listener != null) listener.onFolderClicked(app, v);
@@ -297,12 +296,23 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
                 h.itemView.setOnLongClickListener(v -> {
                     if (editMode) return false;
                     PopupMenu menu = new PopupMenu(context, v);
-                    menu.getMenu().add(0, 1, 0, "Move Apps (Edit Mode)");
-                    menu.getMenu().add(0, 2, 1, "App Info");
-                    menu.getMenu().add(0, 3, 2, "Uninstall");
+                    if (inFolder) {
+                        menu.getMenu().add(0, 5, 0, "Remove from Folder");
+                    } else {
+                        menu.getMenu().add(0, 1, 0, "Move Apps (Edit Mode)");
+                        menu.getMenu().add(0, 4, 1, "Add to Folder...");
+                    }
+                    menu.getMenu().add(0, 2, 2, "App Info");
+                    menu.getMenu().add(0, 3, 3, "Uninstall");
                     menu.setOnMenuItemClickListener(mi -> {
                         if (mi.getItemId() == 1 && listener != null) {
                             listener.onEmptyLongPress();
+                            return true;
+                        } else if (mi.getItemId() == 4 && listener != null) {
+                            listener.onAddToFolderRequested(app);
+                            return true;
+                        } else if (mi.getItemId() == 5 && listener != null) {
+                            listener.onRemoveFromFolderRequested(app);
                             return true;
                         } else if (mi.getItemId() == 2) {
                             Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
