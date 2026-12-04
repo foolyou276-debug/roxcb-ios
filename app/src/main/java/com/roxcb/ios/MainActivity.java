@@ -376,13 +376,13 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
             List<AppInfo> page1 = new ArrayList<>();
             if (!toolsApps.isEmpty()) page1.add(new AppInfo("Tools", toolsApps));
             int idx = 0;
-            while (idx < mainGridApps.size() && page1.size() < 15) {
+            while (idx < mainGridApps.size() && page1.size() < 25) {
                 page1.add(mainGridApps.get(idx++));
             }
             pages.add(page1);
             while (idx < mainGridApps.size()) {
                 List<AppInfo> p = new ArrayList<>();
-                while (idx < mainGridApps.size() && p.size() < 20) {
+                while (idx < mainGridApps.size() && p.size() < 35) {
                     p.add(mainGridApps.get(idx++));
                 }
                 pages.add(p);

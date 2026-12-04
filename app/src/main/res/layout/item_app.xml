@@ -4,44 +4,46 @@
     android:layout_height="wrap_content"
     android:gravity="center"
     android:orientation="vertical"
-    android:paddingTop="8dp"
-    android:paddingBottom="10dp"
-    android:paddingStart="4dp"
-    android:paddingEnd="4dp">
+    android:paddingTop="4dp"
+    android:paddingBottom="5dp"
+    android:paddingStart="3dp"
+    android:paddingEnd="3dp">
 
     <FrameLayout
-        android:layout_width="56dp"
-        android:layout_height="56dp">
+        android:layout_width="50dp"
+        
+
+android:layout_height="50dp">
 
         <ImageView
             android:id="@+id/appIcon"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
             android:layout_gravity="center"
             android:scaleType="centerCrop" />
 
         <TextView
             android:id="@+id/folderGlyph"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
             android:layout_gravity="center"
             android:gravity="center"
             android:text=":::"
             android:textColor="#FFFFFF"
-            android:textSize="18sp"
+            android:textSize="16sp"
             android:textStyle="bold"
             android:visibility="gone" />
 
         <TextView
             android:id="@+id/appBadge"
-            android:layout_width="20dp"
-            android:layout_height="20dp"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
             android:layout_gravity="top|end"
             android:background="#EF4444"
             android:gravity="center"
             android:text="1"
             android:textColor="#FFFFFF"
-            android:textSize="10sp"
+            android:textSize="9.5sp"
             android:textStyle="bold"
             android:visibility="gone" />
     </FrameLayout>
@@ -50,7 +52,7 @@
         android:id="@+id/appLabel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
@@ -59,5 +61,5 @@
         android:shadowDy="1"
         android:shadowRadius="4"
         android:textColor="#FFFFFF"
-        android:textSize="11sp" />
+        android:textSize="10.5sp" />
 </LinearLayout>
