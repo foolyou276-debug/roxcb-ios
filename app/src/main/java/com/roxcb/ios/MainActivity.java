@@ -2,11 +2,6 @@ package com.roxcb.ios;
 
 import android.app.ActivityOptions;
 import android.app.AlertDialog;
-import org.json.JSONArray;
-import org.json.JSONObject;
-import java.util.LinkedHashMap;
-import java.util.HashSet;
-import java.util.Set;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -16,8 +11,8 @@ import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
-import android.os.Bundle;
 import android.net.Uri;
+import android.os.Bundle;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -38,12 +33,17 @@ import androidx.dynamicanimation.animation.SpringForce;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -72,7 +72,6 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
         @Override
         public void onReceive(Context context, Intent intent) {
             loadInstalledApps();
-        ensureOverlayService();
         }
     };
 
@@ -176,8 +175,8 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
         RecyclerView folderRv = findViewById(R.id.folderRecycler);
         folderRv.setLayoutManager(new GridLayoutManager(this, 3));
         folderAdapter = new HomePageAdapter.GridAppAdapter(this, new ArrayList<>(), this, false, true);
-        folderTitle.setOnClickListener(v -> promptRenameCurrentFolder());
         folderRv.setAdapter(folderAdapter);
+        folderTitle.setOnClickListener(v -> promptRenameCurrentFolder());
 
         RecyclerView searchRv = findViewById(R.id.searchRecycler);
         searchRv.setLayoutManager(new GridLayoutManager(this, 4));
@@ -196,7 +195,8 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
         findViewById(R.id.btnEditNotifPerm).setOnClickListener(v ->
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         findViewById(R.id.btnEditSettings).setOnClickListener(v ->
-                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName()))));
 
         notifPermBanner.setOnClickListener(v ->
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
@@ -215,7 +215,7 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
         findViewById(R.id.ccDataTile).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)));
         findViewById(R.id.ccBtBtn).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
         findViewById(R.id.ccDndBtn).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_SOUND_SETTINGS)));
-        findViewById(R.id.ccSettingsBtn).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
+        findViewById(R.id.ccSettingsBtn).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_SETTINGS)));
 
         ccTorchBtn.setOnClickListener(v -> toggleTorch());
         findViewById(R.id.ccMediaPrev).setOnClickListener(v -> sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS));
@@ -354,6 +354,7 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
                 loaded.add(new AppInfo(ri.loadLabel(pm).toString(), pkg, ri.loadIcon(pm)));
             }
             Collections.sort(loaded, (a, b) -> a.label.compareToIgnoreCase(b.label));
+
             String savedOrder = getSharedPreferences("roxcb_prefs", MODE_PRIVATE).getString("app_order", "");
             if (!savedOrder.isEmpty()) {
                 Map<String, Integer> rank = new HashMap<>();
@@ -417,6 +418,128 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
         });
     }
 
+    private LinkedHashMap<String, List<String>> loadFolderDefs(List<AppInfo> all) {
+        LinkedHashMap<String, List<String>> map = new LinkedHashMap<>();
+        String raw = getSharedPreferences("roxcb_prefs", MODE_PRIVATE).getString("custom_folders", "");
+        if (raw.isEmpty()) {
+            List<String> tools = new ArrayList<>();
+            for (AppInfo a : all) {
+                String low = (a.label + " " + a.packageName).toLowerCase(Locale.getDefault());
+                if (tools.size() < 9 && (low.contains("setting") || low.contains("calc")
+                        || low.contains("clock") || low.contains("file") || low.contains("termux")
+                        || low.contains("tool") || low.contains("note"))) {
+                    tools.add(a.packageName);
+                }
+            }
+            if (!tools.isEmpty()) map.put("Tools", tools);
+            saveFolderDefs(map);
+            return map;
+        }
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                String name = o.getString("name");
+                JSONArray pkgs = o.getJSONArray("pkgs");
+                List<String> list = new ArrayList<>();
+                for (int j = 0; j < pkgs.length(); j++) list.add(pkgs.getString(j));
+                map.put(name, list);
+            }
+        } catch (Exception ignored) {}
+        return map;
+    }
+
+    private void saveFolderDefs(LinkedHashMap<String, List<String>> map) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (Map.Entry<String, List<String>> en : map.entrySet()) {
+                if (en.getValue().isEmpty()) continue;
+                JSONObject o = new JSONObject();
+                o.put("name", en.getKey());
+                JSONArray pkgs = new JSONArray();
+                for (String p : en.getValue()) pkgs.put(p);
+                o.put("pkgs", pkgs);
+                arr.put(o);
+            }
+            getSharedPreferences("roxcb_prefs", MODE_PRIVATE)
+                    .edit().putString("custom_folders", arr.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onAddToFolderRequested(AppInfo app) {
+        LinkedHashMap<String, List<String>> defs = loadFolderDefs(allApps);
+        List<String> names = new ArrayList<>(defs.keySet());
+        names.add("+ Create New Folder");
+        new AlertDialog.Builder(this)
+                .setTitle("Add " + app.label + " to Folder")
+                .setItems(names.toArray(new String[0]), (d, which) -> {
+                    if (which == names.size() - 1) {
+                        EditText et = new EditText(this);
+                        et.setHint("Folder name (e.g. Games)");
+                        new AlertDialog.Builder(this)
+                                .setTitle("New Folder")
+                                .setView(et)
+                                .setPositiveButton("Create", (d2, w2) -> {
+                                    String fname = et.getText().toString().trim();
+                                    if (fname.isEmpty()) fname = "Folder";
+                                    List<String> list = defs.containsKey(fname) ? defs.get(fname) : new ArrayList<>();
+                                    if (!list.contains(app.packageName)) list.add(app.packageName);
+                                    defs.put(fname, list);
+                                    saveFolderDefs(defs);
+                                    loadInstalledApps();
+                                })
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    } else {
+                        String chosen = names.get(which);
+                        List<String> list = defs.get(chosen);
+                        if (list != null && !list.contains(app.packageName)) {
+                            list.add(app.packageName);
+                            saveFolderDefs(defs);
+                            loadInstalledApps();
+                        }
+                    }
+                }).show();
+    }
+
+    @Override
+    public void onRemoveFromFolderRequested(AppInfo app) {
+        if (currentOpenFolderName == null) return;
+        LinkedHashMap<String, List<String>> defs = loadFolderDefs(allApps);
+        List<String> list = defs.get(currentOpenFolderName);
+        if (list != null) {
+            list.remove(app.packageName);
+            saveFolderDefs(defs);
+            closeAllOverlays();
+            loadInstalledApps();
+        }
+    }
+
+    private void promptRenameCurrentFolder() {
+        if (currentOpenFolderName == null) return;
+        EditText et = new EditText(this);
+        et.setText(currentOpenFolderName);
+        new AlertDialog.Builder(this)
+                .setTitle("Rename Folder")
+                .setView(et)
+                .setPositiveButton("Save", (d, w) -> {
+                    String newName = et.getText().toString().trim();
+                    if (newName.isEmpty() || newName.equals(currentOpenFolderName)) return;
+                    LinkedHashMap<String, List<String>> defs = loadFolderDefs(allApps);
+                    List<String> pkgs = defs.remove(currentOpenFolderName);
+                    if (pkgs != null) {
+                        defs.put(newName, pkgs);
+                        saveFolderDefs(defs);
+                        currentOpenFolderName = newName;
+                        folderTitle.setText(newName);
+                        loadInstalledApps();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void buildDock(List<AppInfo> apps) {
         dockBar.removeAllViews();
         List<AppInfo> dockApps = new ArrayList<>();
@@ -436,7 +559,7 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
             if (!dockApps.contains(a)) dockApps.add(a);
         }
 
-        int iconPx = (int) LiquidGlassHelper.dp(this, 54);
+        int iconPx = (int) LiquidGlassHelper.dp(this, 50);
         for (AppInfo app : dockApps) {
             ImageView iv = new ImageView(this);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, iconPx, 1f);
@@ -599,7 +722,6 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
     public void onEmptyLongPress() {
         setEditMode(true);
     }
-
 
     @Override
     protected void onResume() {
