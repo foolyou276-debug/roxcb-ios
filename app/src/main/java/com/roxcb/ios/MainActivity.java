@@ -11,6 +11,7 @@ import android.graphics.Color;
 import android.hardware.camera2.CameraManager;
 import android.media.AudioManager;
 import android.os.Bundle;
+import android.net.Uri;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -64,6 +65,7 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
         @Override
         public void onReceive(Context context, Intent intent) {
             loadInstalledApps();
+        ensureOverlayService();
         }
     };
 
@@ -90,6 +92,7 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
         }));
 
         loadInstalledApps();
+        ensureOverlayService();
     }
 
     private void bindViews() {
@@ -185,7 +188,7 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
         findViewById(R.id.btnEditNotifPerm).setOnClickListener(v ->
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         findViewById(R.id.btnEditSettings).setOnClickListener(v ->
-                startActivity(new Intent(Settings.ACTION_SETTINGS)));
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
 
         notifPermBanner.setOnClickListener(v ->
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
@@ -204,7 +207,7 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
         findViewById(R.id.ccDataTile).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)));
         findViewById(R.id.ccBtBtn).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
         findViewById(R.id.ccDndBtn).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_SOUND_SETTINGS)));
-        findViewById(R.id.ccSettingsBtn).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_SETTINGS)));
+        findViewById(R.id.ccSettingsBtn).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
 
         ccTorchBtn.setOnClickListener(v -> toggleTorch());
         findViewById(R.id.ccMediaPrev).setOnClickListener(v -> sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS));
@@ -548,6 +551,19 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
     @Override
     public void onEmptyLongPress() {
         setEditMode(true);
+    }
+
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ensureOverlayService();
+    }
+
+    private void ensureOverlayService() {
+        if (Settings.canDrawOverlays(this)) {
+            ContextCompat.startForegroundService(this, new Intent(this, RoxOverlayService.class));
+        }
     }
 
     @Override
