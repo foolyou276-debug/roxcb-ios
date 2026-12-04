@@ -325,6 +325,7 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
 
     private void setEditMode(boolean enabled) {
         isEditMode = enabled;
+        pageAdapter.setEditMode(enabled);
         editTopBar.setVisibility(enabled ? View.VISIBLE : View.GONE);
         editBottomBar.setVisibility(enabled ? View.VISIBLE : View.GONE);
         LiquidGlassHelper.springScale(homeViewPager, enabled ? 0.86f : 1.0f,
@@ -345,6 +346,18 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
                 loaded.add(new AppInfo(ri.loadLabel(pm).toString(), pkg, ri.loadIcon(pm)));
             }
             Collections.sort(loaded, (a, b) -> a.label.compareToIgnoreCase(b.label));
+            String savedOrder = getSharedPreferences("roxcb_prefs", MODE_PRIVATE).getString("app_order", "");
+            if (!savedOrder.isEmpty()) {
+                Map<String, Integer> rank = new HashMap<>();
+                String[] parts = savedOrder.split(",");
+                for (int r = 0; r < parts.length; r++) rank.put(parts[r], r);
+                Collections.sort(loaded, (a, b) -> {
+                    int ra = rank.containsKey(a.packageName) ? rank.get(a.packageName) : 99999;
+                    int rb = rank.containsKey(b.packageName) ? rank.get(b.packageName) : 99999;
+                    if (ra != rb) return Integer.compare(ra, rb);
+                    return a.label.compareToIgnoreCase(b.label);
+                });
+            }
 
             List<AppInfo> toolsApps = new ArrayList<>();
             List<AppInfo> mainGridApps = new ArrayList<>();
@@ -546,6 +559,21 @@ public class MainActivity extends AppCompatActivity implements HomePageAdapter.O
         folderTitle.setText(folder.label);
         folderAdapter.updateItems(folder.folderApps);
         openOverlay(folderOverlay, false);
+    }
+
+    @Override
+    public void onOrderChanged(List<List<AppInfo>> updatedPages) {
+        StringBuilder sb = new StringBuilder();
+        for (List<AppInfo> page : updatedPages) {
+            for (AppInfo a : page) {
+                if (!a.isFolder) {
+                    if (sb.length() > 0) sb.append(",");
+                    sb.append(a.packageName);
+                }
+            }
+        }
+        getSharedPreferences("roxcb_prefs", MODE_PRIVATE)
+                .edit().putString("app_order", sb.toString()).apply();
     }
 
     @Override

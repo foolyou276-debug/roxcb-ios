@@ -1,5 +1,7 @@
 package com.roxcb.ios;
 
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.app.ActivityOptions;
 import android.content.Context;
 import android.content.Intent;
@@ -7,15 +9,20 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.provider.Settings;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.PopupMenu;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.dynamicanimation.animation.SpringForce;
 import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHolder> {
@@ -23,11 +30,13 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
     public interface OnAppActionListener {
         void onFolderClicked(AppInfo folder, View anchor);
         void onEmptyLongPress();
+        void onOrderChanged(List<List<AppInfo>> updatedPages);
     }
 
     private final Context context;
     private final List<List<AppInfo>> pages = new ArrayList<>();
     private final OnAppActionListener listener;
+    private boolean editMode = false;
 
     public HomePageAdapter(Context context, OnAppActionListener listener) {
         this.context = context;
@@ -40,6 +49,11 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
         notifyDataSetChanged();
     }
 
+    public void setEditMode(boolean enabled) {
+        this.editMode = enabled;
+        notifyDataSetChanged();
+    }
+
     @NonNull
     @Override
     public PageHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -49,7 +63,7 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
         rv.setLayoutManager(new GridLayoutManager(context, 5));
         rv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         rv.setOnLongClickListener(v -> {
-            listener.onEmptyLongPress();
+            if (listener != null) listener.onEmptyLongPress();
             return true;
         });
         return new PageHolder(rv);
@@ -57,7 +71,62 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
 
     @Override
     public void onBindViewHolder(@NonNull PageHolder holder, int position) {
-        GridAppAdapter adapter = new GridAppAdapter(context, pages.get(position), listener);
+        List<AppInfo> pageItems = pages.get(position);
+        GridAppAdapter adapter = new GridAppAdapter(context, pageItems, listener, editMode, () -> {
+            if (listener != null) listener.onOrderChanged(pages);
+        });
+
+        ItemTouchHelper.SimpleCallback dragCb = new ItemTouchHelper.SimpleCallback(
+                ItemTouchHelper.UP | ItemTouchHelper.DOWN | ItemTouchHelper.LEFT | ItemTouchHelper.RIGHT, 0) {
+
+            @Override
+            public boolean isLongPressDragEnabled() {
+                return editMode;
+            }
+
+            @Override
+            public boolean onMove(@NonNull RecyclerView rv,
+                                  @NonNull RecyclerView.ViewHolder viewHolder,
+                                  @NonNull RecyclerView.ViewHolder target) {
+                int from = viewHolder.getBindingAdapterPosition();
+                int to = target.getBindingAdapterPosition();
+                if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) return false;
+                Collections.swap(pageItems, from, to);
+                adapter.notifyItemMoved(from, to);
+                return true;
+            }
+
+            @Override
+            public void onSwiped(@NonNull RecyclerView.ViewHolder viewHolder, int direction) {}
+
+            @Override
+            public void onSelectedChanged(@Nullable RecyclerView.ViewHolder viewHolder, int actionState) {
+                super.onSelectedChanged(viewHolder, actionState);
+                if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null) {
+                    viewHolder.itemView.setElevation(24f);
+                    viewHolder.itemView.setAlpha(0.92f);
+                    LiquidGlassHelper.springScale(viewHolder.itemView, 1.18f,
+                            SpringForce.STIFFNESS_MEDIUM, SpringForce.DAMPING_RATIO_NO_BOUNCY);
+                }
+            }
+
+            @Override
+            public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder viewHolder) {
+                super.clearView(rv, viewHolder);
+                viewHolder.itemView.setElevation(0f);
+                viewHolder.itemView.setAlpha(1.0f);
+                LiquidGlassHelper.springScale(viewHolder.itemView, 1.0f,
+                        SpringForce.STIFFNESS_LOW, SpringForce.DAMPING_RATIO_MEDIUM_BOUNCY);
+                if (listener != null) listener.onOrderChanged(pages);
+            }
+        };
+
+        if (holder.touchHelper != null) {
+            holder.touchHelper.attachToRecyclerView(null);
+        }
+        holder.touchHelper = new ItemTouchHelper(dragCb);
+        holder.touchHelper.attachToRecyclerView(holder.recyclerView);
+        adapter.setTouchHelper(holder.touchHelper);
         holder.recyclerView.setAdapter(adapter);
     }
 
@@ -68,6 +137,7 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
 
     static class PageHolder extends RecyclerView.ViewHolder {
         final RecyclerView recyclerView;
+        ItemTouchHelper touchHelper;
         PageHolder(RecyclerView rv) {
             super(rv);
             this.recyclerView = rv;
@@ -78,11 +148,25 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
         private final Context context;
         private final List<AppInfo> items;
         private final OnAppActionListener listener;
+        private final boolean editMode;
+        private final Runnable onMovedCallback;
+        private ItemTouchHelper touchHelper;
 
         public GridAppAdapter(Context context, List<AppInfo> items, OnAppActionListener listener) {
+            this(context, items, listener, false, null);
+        }
+
+        public GridAppAdapter(Context context, List<AppInfo> items, OnAppActionListener listener,
+                              boolean editMode, Runnable onMovedCallback) {
             this.context = context;
-            this.items = new ArrayList<>(items);
+            this.items = items;
             this.listener = listener;
+            this.editMode = editMode;
+            this.onMovedCallback = onMovedCallback;
+        }
+
+        public void setTouchHelper(ItemTouchHelper helper) {
+            this.touchHelper = helper;
         }
 
         public void updateItems(List<AppInfo> newItems) {
@@ -104,7 +188,30 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
             h.label.setText(app.label);
             LiquidGlassHelper.applySquircleClip(h.icon, 14f);
             LiquidGlassHelper.applySquircleClip(h.badge, 10f);
-            LiquidGlassHelper.attachSquish(h.itemView);
+
+            // Stop previous jiggle if recycled
+            if (h.jiggleAnim != null) {
+                h.jiggleAnim.cancel();
+                h.jiggleAnim = null;
+                h.itemView.setRotation(0f);
+            }
+
+            if (editMode) {
+                h.jiggleAnim = ObjectAnimator.ofFloat(h.itemView, "rotation", -2.2f, 2.2f);
+                h.jiggleAnim.setDuration(140);
+                h.jiggleAnim.setRepeatMode(ValueAnimator.REVERSE);
+                h.jiggleAnim.setRepeatCount(ValueAnimator.INFINITE);
+                h.jiggleAnim.start();
+
+                h.itemView.setOnTouchListener((v, ev) -> {
+                    if (ev.getAction() == MotionEvent.ACTION_DOWN && touchHelper != null) {
+                        touchHelper.startDrag(h);
+                    }
+                    return false;
+                });
+            } else {
+                LiquidGlassHelper.attachSquish(h.itemView);
+            }
 
             if (app.isFolder) {
                 h.icon.setImageDrawable(null);
@@ -113,7 +220,7 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
                 h.folderGlyph.setVisibility(View.VISIBLE);
                 h.badge.setVisibility(View.GONE);
                 h.itemView.setOnClickListener(v -> {
-                    if (listener != null) listener.onFolderClicked(app, v);
+                    if (!editMode && listener != null) listener.onFolderClicked(app, v);
                 });
                 h.itemView.setOnLongClickListener(v -> {
                     if (listener != null) listener.onEmptyLongPress();
@@ -132,6 +239,7 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
                 }
 
                 h.itemView.setOnClickListener(v -> {
+                    if (editMode) return;
                     Intent launch = context.getPackageManager().getLaunchIntentForPackage(app.packageName);
                     if (launch != null) {
                         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -142,8 +250,9 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
                 });
 
                 h.itemView.setOnLongClickListener(v -> {
+                    if (editMode) return false;
                     PopupMenu menu = new PopupMenu(context, v);
-                    menu.getMenu().add(0, 1, 0, "Edit Home Screen");
+                    menu.getMenu().add(0, 1, 0, "Move Apps (Edit Mode)");
                     menu.getMenu().add(0, 2, 1, "App Info");
                     menu.getMenu().add(0, 3, 2, "Uninstall");
                     menu.setOnMenuItemClickListener(mi -> {
@@ -179,6 +288,7 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
             final TextView label;
             final TextView badge;
             final TextView folderGlyph;
+            ObjectAnimator jiggleAnim;
             AppHolder(@NonNull View itemView) {
                 super(itemView);
                 icon = itemView.findViewById(R.id.appIcon);
