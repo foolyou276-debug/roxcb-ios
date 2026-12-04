@@ -1,0 +1,559 @@
+package com.roxcb.ios;
+
+import android.app.ActivityOptions;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Color;
+import android.hardware.camera2.CameraManager;
+import android.media.AudioManager;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+import androidx.dynamicanimation.animation.SpringForce;
+import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.viewpager2.widget.ViewPager2;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class MainActivity extends AppCompatActivity implements HomePageAdapter.OnAppActionListener {
+
+    private LinearLayout homeContainer, dockBar, pageDotsContainer;
+    private LinearLayout editTopBar, editBottomBar;
+    private View blurScrim;
+    private LinearLayout folderOverlay, searchOverlay, notifOverlay, controlOverlay, notifListContainer;
+    private TextView folderTitle, notifPermBanner, ccTorchBtn;
+    private EditText searchInput;
+    private ViewPager2 homeViewPager;
+    private HomePageAdapter pageAdapter;
+    private HomePageAdapter.GridAppAdapter folderAdapter, searchAdapter;
+    private VerticalGlassSlider ccBrightnessSlider, ccVolumeSlider;
+
+    private final List<AppInfo> allApps = new ArrayList<>();
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private boolean isEditMode = false;
+    private boolean torchOn = false;
+    private float downX, downY;
+    private boolean gestureHandled = false;
+
+    private final BroadcastReceiver packageReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            loadInstalledApps();
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        LiquidGlassHelper.request120Hz(this);
+        setContentView(R.layout.activity_main);
+
+        bindViews();
+        applyLiquidGlassStyling();
+        setupOverlaysAndControls();
+        setupBackNavigation();
+
+        IntentFilter pkgFilter = new IntentFilter();
+        pkgFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
+        pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        pkgFilter.addDataScheme("package");
+        ContextCompat.registerReceiver(this, packageReceiver, pkgFilter, ContextCompat.RECEIVER_EXPORTED);
+
+        RoxNotificationService.setListener(items -> runOnUiThread(() -> {
+            updateBadges(items);
+            if (notifOverlay.getVisibility() == View.VISIBLE) renderNotifications(items);
+        }));
+
+        loadInstalledApps();
+    }
+
+    private void bindViews() {
+        homeContainer = findViewById(R.id.homeContainer);
+        dockBar = findViewById(R.id.dockBar);
+        pageDotsContainer = findViewById(R.id.pageDotsContainer);
+        editTopBar = findViewById(R.id.editTopBar);
+        editBottomBar = findViewById(R.id.editBottomBar);
+        blurScrim = findViewById(R.id.blurScrim);
+        folderOverlay = findViewById(R.id.folderOverlay);
+        searchOverlay = findViewById(R.id.searchOverlay);
+        notifOverlay = findViewById(R.id.notifOverlay);
+        controlOverlay = findViewById(R.id.controlOverlay);
+        notifListContainer = findViewById(R.id.notifListContainer);
+        folderTitle = findViewById(R.id.folderTitle);
+        notifPermBanner = findViewById(R.id.notifPermBanner);
+        searchInput = findViewById(R.id.searchInput);
+        homeViewPager = findViewById(R.id.homeViewPager);
+        ccBrightnessSlider = findViewById(R.id.ccBrightnessSlider);
+        ccVolumeSlider = findViewById(R.id.ccVolumeSlider);
+        ccTorchBtn = findViewById(R.id.ccTorchBtn);
+    }
+
+    private void applyLiquidGlassStyling() {
+        int softGlass = Color.argb(85, 255, 255, 255);
+        int darkGlass = Color.argb(125, 22, 24, 34);
+
+        dockBar.setBackground(LiquidGlassHelper.createPrismaticGlassDrawable(this, 30f, softGlass));
+        findViewById(R.id.btnSearchPill).setBackground(
+                LiquidGlassHelper.createGlassDrawable(this, 18f, softGlass, true));
+        findViewById(R.id.btnEditDone).setBackground(
+                LiquidGlassHelper.createGlassDrawable(this, 18f, softGlass, true));
+        findViewById(R.id.btnEditWallpaper).setBackground(
+                LiquidGlassHelper.createGlassDrawable(this, 22f, darkGlass, true));
+        findViewById(R.id.btnEditNotifPerm).setBackground(
+                LiquidGlassHelper.createGlassDrawable(this, 22f, darkGlass, true));
+        findViewById(R.id.btnEditSettings).setBackground(
+                LiquidGlassHelper.createGlassDrawable(this, 22f, darkGlass, true));
+
+        findViewById(R.id.folderRecycler).setBackground(
+                LiquidGlassHelper.createPrismaticGlassDrawable(this, 32f, Color.argb(75, 255, 255, 255)));
+        searchInput.setBackground(LiquidGlassHelper.createGlassDrawable(this, 24f, darkGlass, true));
+        findViewById(R.id.btnCloseSearch).setBackground(
+                LiquidGlassHelper.createGlassDrawable(this, 22f, softGlass, false));
+        notifPermBanner.setBackground(LiquidGlassHelper.createPrismaticGlassDrawable(this, 20f, darkGlass));
+        findViewById(R.id.btnClearNotifs).setBackground(
+                LiquidGlassHelper.createPrismaticGlassDrawable(this, 27f, softGlass));
+
+        findViewById(R.id.ccWifiTile).setBackground(LiquidGlassHelper.createPrismaticGlassDrawable(this, 24f, darkGlass));
+        findViewById(R.id.ccDataTile).setBackground(LiquidGlassHelper.createPrismaticGlassDrawable(this, 24f, darkGlass));
+        findViewById(R.id.ccMediaCard).setBackground(LiquidGlassHelper.createGlassDrawable(this, 24f, darkGlass, true));
+        ccTorchBtn.setBackground(LiquidGlassHelper.createGlassDrawable(this, 34f, darkGlass, true));
+        findViewById(R.id.ccBtBtn).setBackground(LiquidGlassHelper.createGlassDrawable(this, 34f, darkGlass, true));
+        findViewById(R.id.ccDndBtn).setBackground(LiquidGlassHelper.createGlassDrawable(this, 34f, darkGlass, true));
+        findViewById(R.id.ccSettingsBtn).setBackground(LiquidGlassHelper.createGlassDrawable(this, 34f, darkGlass, true));
+        findViewById(R.id.ccCloseBtn).setBackground(LiquidGlassHelper.createPrismaticGlassDrawable(this, 27f, softGlass));
+    }
+
+    private void setupOverlaysAndControls() {
+        pageAdapter = new HomePageAdapter(this, this);
+        homeViewPager.setAdapter(pageAdapter);
+        homeViewPager.setPageTransformer((page, position) -> {
+            float abs = Math.abs(position);
+            page.setScaleY(1f - abs * 0.05f);
+            page.setAlpha(1f - abs * 0.35f);
+        });
+        homeViewPager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
+            @Override
+            public void onPageSelected(int position) {
+                updateDots(position);
+            }
+        });
+
+        RecyclerView folderRv = findViewById(R.id.folderRecycler);
+        folderRv.setLayoutManager(new GridLayoutManager(this, 3));
+        folderAdapter = new HomePageAdapter.GridAppAdapter(this, new ArrayList<>(), null);
+        folderRv.setAdapter(folderAdapter);
+
+        RecyclerView searchRv = findViewById(R.id.searchRecycler);
+        searchRv.setLayoutManager(new GridLayoutManager(this, 4));
+        searchAdapter = new HomePageAdapter.GridAppAdapter(this, new ArrayList<>(), null);
+        searchRv.setAdapter(searchAdapter);
+
+        findViewById(R.id.btnSearchPill).setOnClickListener(v -> openOverlay(searchOverlay, true));
+        findViewById(R.id.btnCloseSearch).setOnClickListener(v -> closeAllOverlays());
+        folderOverlay.setOnClickListener(v -> closeAllOverlays());
+        blurScrim.setOnClickListener(v -> closeAllOverlays());
+        findViewById(R.id.ccCloseBtn).setOnClickListener(v -> closeAllOverlays());
+
+        findViewById(R.id.btnEditDone).setOnClickListener(v -> setEditMode(false));
+        findViewById(R.id.btnEditWallpaper).setOnClickListener(v ->
+                startActivity(new Intent(Intent.ACTION_SET_WALLPAPER)));
+        findViewById(R.id.btnEditNotifPerm).setOnClickListener(v ->
+                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        findViewById(R.id.btnEditSettings).setOnClickListener(v ->
+                startActivity(new Intent(Settings.ACTION_SETTINGS)));
+
+        notifPermBanner.setOnClickListener(v ->
+                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+        findViewById(R.id.btnClearNotifs).setOnClickListener(v -> {
+            RoxNotificationService.clearAllNotifications();
+            closeAllOverlays();
+        });
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { filterSearch(s.toString()); }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+
+        findViewById(R.id.ccWifiTile).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS)));
+        findViewById(R.id.ccDataTile).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)));
+        findViewById(R.id.ccBtBtn).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        findViewById(R.id.ccDndBtn).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_SOUND_SETTINGS)));
+        findViewById(R.id.ccSettingsBtn).setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_SETTINGS)));
+
+        ccTorchBtn.setOnClickListener(v -> toggleTorch());
+        findViewById(R.id.ccMediaPrev).setOnClickListener(v -> sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS));
+        findViewById(R.id.ccMediaPlay).setOnClickListener(v -> sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+        findViewById(R.id.ccMediaNext).setOnClickListener(v -> sendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT));
+
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        int maxVol = am != null ? am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) : 15;
+        int curVol = am != null ? am.getStreamVolume(AudioManager.STREAM_MUSIC) : 7;
+        ccVolumeSlider.setLabelIcon("VOL");
+        ccVolumeSlider.setProgress((float) curVol / Math.max(1, maxVol));
+        ccVolumeSlider.setOnProgressChangeListener(f -> {
+            if (am != null) am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(f * maxVol), 0);
+        });
+
+        ccBrightnessSlider.setLabelIcon("SUN");
+        ccBrightnessSlider.setProgress(0.6f);
+        ccBrightnessSlider.setOnProgressChangeListener(f -> {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = Math.max(0.05f, f);
+            getWindow().setAttributes(lp);
+        });
+    }
+
+    private void setupBackNavigation() {
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (isAnyOverlayOpen()) {
+                    closeAllOverlays();
+                } else if (isEditMode) {
+                    setEditMode(false);
+                } else if (homeViewPager.getCurrentItem() != 0) {
+                    homeViewPager.setCurrentItem(0, true);
+                }
+            }
+        });
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (!isAnyOverlayOpen() && !isEditMode) {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                downX = ev.getRawX();
+                downY = ev.getRawY();
+                gestureHandled = false;
+            } else if (ev.getAction() == MotionEvent.ACTION_MOVE && !gestureHandled) {
+                float dx = ev.getRawX() - downX;
+                float dy = ev.getRawY() - downY;
+                if (Math.abs(dy) > 130 && Math.abs(dy) > Math.abs(dx) * 1.4f) {
+                    gestureHandled = true;
+                    int width = getResources().getDisplayMetrics().widthPixels;
+                    if (dy > 0) {
+                        if (downX < width / 2f) {
+                            renderNotifications(RoxNotificationService.getCached());
+                            openOverlay(notifOverlay, false);
+                        } else {
+                            openOverlay(controlOverlay, false);
+                        }
+                    } else {
+                        openOverlay(searchOverlay, true);
+                    }
+                    return true;
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private void openOverlay(View overlay, boolean showKeyboard) {
+        blurScrim.setVisibility(View.VISIBLE);
+        blurScrim.setAlpha(0f);
+        blurScrim.animate().alpha(1f).setDuration(200).start();
+        LiquidGlassHelper.setGpuBlur(homeContainer, 42f);
+
+        overlay.setVisibility(View.VISIBLE);
+        overlay.setAlpha(0f);
+        if (overlay == folderOverlay) {
+            overlay.setScaleX(0.75f);
+            overlay.setScaleY(0.75f);
+            overlay.animate().alpha(1f).setDuration(180).start();
+            LiquidGlassHelper.springScale(overlay, 1.0f, SpringForce.STIFFNESS_LOW, SpringForce.DAMPING_RATIO_MEDIUM_BOUNCY);
+        } else {
+            overlay.setTranslationY(-180f);
+            overlay.animate().alpha(1f).setDuration(180).start();
+            LiquidGlassHelper.springTranslationY(overlay, 0f, SpringForce.STIFFNESS_LOW, SpringForce.DAMPING_RATIO_NO_BOUNCY);
+        }
+
+        if (showKeyboard) {
+            searchAdapter.updateItems(allApps);
+            searchInput.requestFocus();
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
+        }
+    }
+
+    private void closeAllOverlays() {
+        LiquidGlassHelper.setGpuBlur(homeContainer, 0f);
+        blurScrim.setVisibility(View.GONE);
+        folderOverlay.setVisibility(View.GONE);
+        searchOverlay.setVisibility(View.GONE);
+        notifOverlay.setVisibility(View.GONE);
+        controlOverlay.setVisibility(View.GONE);
+        searchInput.setText("");
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+    }
+
+    private boolean isAnyOverlayOpen() {
+        return folderOverlay.getVisibility() == View.VISIBLE
+                || searchOverlay.getVisibility() == View.VISIBLE
+                || notifOverlay.getVisibility() == View.VISIBLE
+                || controlOverlay.getVisibility() == View.VISIBLE;
+    }
+
+    private void setEditMode(boolean enabled) {
+        isEditMode = enabled;
+        editTopBar.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        editBottomBar.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        LiquidGlassHelper.springScale(homeViewPager, enabled ? 0.86f : 1.0f,
+                SpringForce.STIFFNESS_LOW, SpringForce.DAMPING_RATIO_MEDIUM_BOUNCY);
+    }
+
+    private void loadInstalledApps() {
+        executor.execute(() -> {
+            PackageManager pm = getPackageManager();
+            Intent i = new Intent(Intent.ACTION_MAIN, null);
+            i.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> ris = pm.queryIntentActivities(i, 0);
+            List<AppInfo> loaded = new ArrayList<>();
+            String myPkg = getPackageName();
+            for (ResolveInfo ri : ris) {
+                String pkg = ri.activityInfo.packageName;
+                if (pkg.equals(myPkg)) continue;
+                loaded.add(new AppInfo(ri.loadLabel(pm).toString(), pkg, ri.loadIcon(pm)));
+            }
+            Collections.sort(loaded, (a, b) -> a.label.compareToIgnoreCase(b.label));
+
+            List<AppInfo> toolsApps = new ArrayList<>();
+            List<AppInfo> mainGridApps = new ArrayList<>();
+            for (AppInfo a : loaded) {
+                String low = (a.label + " " + a.packageName).toLowerCase(Locale.getDefault());
+                if (toolsApps.size() < 9 && (low.contains("setting") || low.contains("calc")
+                        || low.contains("clock") || low.contains("file") || low.contains("termux")
+                        || low.contains("tool") || low.contains("note"))) {
+                    toolsApps.add(a);
+                } else {
+                    mainGridApps.add(a);
+                }
+            }
+
+            List<List<AppInfo>> pages = new ArrayList<>();
+            List<AppInfo> page1 = new ArrayList<>();
+            if (!toolsApps.isEmpty()) page1.add(new AppInfo("Tools", toolsApps));
+            int idx = 0;
+            while (idx < mainGridApps.size() && page1.size() < 15) {
+                page1.add(mainGridApps.get(idx++));
+            }
+            pages.add(page1);
+            while (idx < mainGridApps.size()) {
+                List<AppInfo> p = new ArrayList<>();
+                while (idx < mainGridApps.size() && p.size() < 20) {
+                    p.add(mainGridApps.get(idx++));
+                }
+                pages.add(p);
+            }
+
+            runOnUiThread(() -> {
+                allApps.clear();
+                allApps.addAll(loaded);
+                pageAdapter.setPages(pages);
+                buildDots(pages.size());
+                buildDock(loaded);
+                updateBadges(RoxNotificationService.getCached());
+            });
+        });
+    }
+
+    private void buildDock(List<AppInfo> apps) {
+        dockBar.removeAllViews();
+        List<AppInfo> dockApps = new ArrayList<>();
+        String[] keys = {"dialer", "phone", "messaging", "mms", "camera", "chrome"};
+        for (String k : keys) {
+            if (dockApps.size() >= 4) break;
+            for (AppInfo a : apps) {
+                String s = (a.packageName + " " + a.label).toLowerCase(Locale.getDefault());
+                if (s.contains(k) && !dockApps.contains(a)) {
+                    dockApps.add(a);
+                    break;
+                }
+            }
+        }
+        for (AppInfo a : apps) {
+            if (dockApps.size() >= 4) break;
+            if (!dockApps.contains(a)) dockApps.add(a);
+        }
+
+        int iconPx = (int) LiquidGlassHelper.dp(this, 54);
+        for (AppInfo app : dockApps) {
+            ImageView iv = new ImageView(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, iconPx, 1f);
+            lp.gravity = Gravity.CENTER;
+            iv.setLayoutParams(lp);
+            iv.setPadding(10, 0, 10, 0);
+            iv.setImageDrawable(app.icon);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            LiquidGlassHelper.applySquircleClip(iv, 14f);
+            LiquidGlassHelper.attachSquish(iv);
+            iv.setOnClickListener(v -> {
+                Intent launch = getPackageManager().getLaunchIntentForPackage(app.packageName);
+                if (launch != null) {
+                    ActivityOptions opts = ActivityOptions.makeScaleUpAnimation(v, 0, 0, v.getWidth(), v.getHeight());
+                    startActivity(launch, opts.toBundle());
+                }
+            });
+            dockBar.addView(iv);
+        }
+    }
+
+    private void buildDots(int count) {
+        pageDotsContainer.removeAllViews();
+        int size = (int) LiquidGlassHelper.dp(this, 7);
+        for (int i = 0; i < count; i++) {
+            View dot = new View(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            lp.setMargins(6, 0, 6, 0);
+            dot.setLayoutParams(lp);
+            dot.setBackgroundColor(Color.WHITE);
+            LiquidGlassHelper.applySquircleClip(dot, 4f);
+            pageDotsContainer.addView(dot);
+        }
+        updateDots(0);
+    }
+
+    private void updateDots(int selected) {
+        for (int i = 0; i < pageDotsContainer.getChildCount(); i++) {
+            pageDotsContainer.getChildAt(i).setAlpha(i == selected ? 1.0f : 0.35f);
+        }
+    }
+
+    private void filterSearch(String q) {
+        String low = q.toLowerCase(Locale.getDefault()).trim();
+        List<AppInfo> res = new ArrayList<>();
+        for (AppInfo a : allApps) {
+            if (low.isEmpty() || a.label.toLowerCase(Locale.getDefault()).contains(low)) res.add(a);
+        }
+        searchAdapter.updateItems(res);
+    }
+
+    private void updateBadges(List<RoxNotificationService.NotifItem> items) {
+        Map<String, Integer> counts = new HashMap<>();
+        for (RoxNotificationService.NotifItem n : items) {
+            counts.put(n.pkg, counts.getOrDefault(n.pkg, 0) + 1);
+        }
+        for (AppInfo a : allApps) {
+            a.badgeCount = counts.getOrDefault(a.packageName, 0);
+        }
+        pageAdapter.notifyDataSetChanged();
+    }
+
+    private void renderNotifications(List<RoxNotificationService.NotifItem> items) {
+        notifListContainer.removeAllViews();
+        notifPermBanner.setVisibility(RoxNotificationService.isConnected() ? View.GONE : View.VISIBLE);
+
+        if (items.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No notifications");
+            empty.setTextColor(Color.argb(180, 255, 255, 255));
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, 60, 0, 0);
+            notifListContainer.addView(empty);
+            return;
+        }
+
+        for (RoxNotificationService.NotifItem n : items) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(0, 0, 0, (int) LiquidGlassHelper.dp(this, 12));
+            card.setLayoutParams(lp);
+            int pad = (int) LiquidGlassHelper.dp(this, 16);
+            card.setPadding(pad, pad, pad, pad);
+            card.setBackground(LiquidGlassHelper.createPrismaticGlassDrawable(
+                    this, 22f, Color.argb(145, 245, 248, 255)));
+
+            TextView t = new TextView(this);
+            t.setText(n.title);
+            t.setTextColor(Color.rgb(18, 20, 28));
+            t.setTextSize(15f);
+            t.setTypeface(null, android.graphics.Typeface.BOLD);
+
+            TextView b = new TextView(this);
+            b.setText(n.text);
+            b.setTextColor(Color.rgb(55, 60, 72));
+            b.setTextSize(13f);
+            b.setPadding(0, 6, 0, 0);
+
+            card.addView(t);
+            card.addView(b);
+            card.setOnClickListener(v -> {
+                Intent launch = getPackageManager().getLaunchIntentForPackage(n.pkg);
+                if (launch != null) {
+                    closeAllOverlays();
+                    startActivity(launch);
+                }
+            });
+            notifListContainer.addView(card);
+        }
+    }
+
+    private void toggleTorch() {
+        try {
+            CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
+            if (cm != null && cm.getCameraIdList().length > 0) {
+                torchOn = !torchOn;
+                cm.setTorchMode(cm.getCameraIdList()[0], torchOn);
+                ccTorchBtn.setBackground(LiquidGlassHelper.createGlassDrawable(
+                        this, 34f,
+                        torchOn ? Color.argb(225, 255, 255, 255) : Color.argb(125, 22, 24, 34), true));
+                ccTorchBtn.setTextColor(torchOn ? Color.BLACK : Color.WHITE);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void sendMediaKey(int keyCode) {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am != null) {
+            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
+        }
+    }
+
+    @Override
+    public void onFolderClicked(AppInfo folder, View anchor) {
+        folderTitle.setText(folder.label);
+        folderAdapter.updateItems(folder.folderApps);
+        openOverlay(folderOverlay, false);
+    }
+
+    @Override
+    public void onEmptyLongPress() {
+        setEditMode(true);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        unregisterReceiver(packageReceiver);
+        executor.shutdown();
+    }
+}
