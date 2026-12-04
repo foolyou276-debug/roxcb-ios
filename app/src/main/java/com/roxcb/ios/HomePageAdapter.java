@@ -5,9 +5,11 @@ import android.animation.ValueAnimator;
 import android.app.ActivityOptions;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.net.Uri;
 import android.provider.Settings;
+import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
@@ -17,7 +19,10 @@ import android.widget.PopupMenu;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.dynamicanimation.animation.DynamicAnimation;
+import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
+import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
@@ -62,6 +67,13 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         rv.setLayoutManager(new GridLayoutManager(context, 5));
         rv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        rv.setClipChildren(false);
+        rv.setClipToPadding(false);
+
+        DefaultItemAnimator animator = new DefaultItemAnimator();
+        animator.setMoveDuration(260);
+        rv.setItemAnimator(animator);
+
         rv.setOnLongClickListener(v -> {
             if (listener != null) listener.onEmptyLongPress();
             return true;
@@ -72,12 +84,13 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
     @Override
     public void onBindViewHolder(@NonNull PageHolder holder, int position) {
         List<AppInfo> pageItems = pages.get(position);
-        GridAppAdapter adapter = new GridAppAdapter(context, pageItems, listener, editMode, () -> {
-            if (listener != null) listener.onOrderChanged(pages);
-        });
+        GridAppAdapter adapter = new GridAppAdapter(context, pageItems, listener, editMode);
 
         ItemTouchHelper.SimpleCallback dragCb = new ItemTouchHelper.SimpleCallback(
                 ItemTouchHelper.UP | ItemTouchHelper.DOWN | ItemTouchHelper.LEFT | ItemTouchHelper.RIGHT, 0) {
+
+            private float lastDx = 0f;
+            private float currentTilt = 0f;
 
             @Override
             public boolean isLongPressDragEnabled() {
@@ -91,8 +104,16 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
                 int from = viewHolder.getBindingAdapterPosition();
                 int to = target.getBindingAdapterPosition();
                 if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) return false;
+
                 Collections.swap(pageItems, from, to);
                 adapter.notifyItemMoved(from, to);
+
+                // Neighbor swap elastic pulse + subtle haptic tick
+                target.itemView.setScaleX(0.90f);
+                target.itemView.setScaleY(0.90f);
+                LiquidGlassHelper.springScale(target.itemView, 1.0f,
+                        SpringForce.STIFFNESS_MEDIUM, SpringForce.DAMPING_RATIO_MEDIUM_BOUNCY);
+                rv.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 return true;
             }
 
@@ -103,20 +124,58 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
             public void onSelectedChanged(@Nullable RecyclerView.ViewHolder viewHolder, int actionState) {
                 super.onSelectedChanged(viewHolder, actionState);
                 if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null) {
-                    viewHolder.itemView.setElevation(24f);
-                    viewHolder.itemView.setAlpha(0.92f);
-                    LiquidGlassHelper.springScale(viewHolder.itemView, 1.18f,
-                            SpringForce.STIFFNESS_MEDIUM, SpringForce.DAMPING_RATIO_NO_BOUNCY);
+                    lastDx = 0f;
+                    currentTilt = 0f;
+                    if (viewHolder instanceof GridAppAdapter.AppHolder) {
+                        ((GridAppAdapter.AppHolder) viewHolder).pauseJiggle();
+                    }
+                    // 1. PICKUP ANIMATION: Spring lift + elevation + haptic
+                    viewHolder.itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    viewHolder.itemView.setElevation(28f);
+                    viewHolder.itemView.setAlpha(0.94f);
+                    LiquidGlassHelper.springScale(viewHolder.itemView, 1.22f,
+                            SpringForce.STIFFNESS_MEDIUM, SpringForce.DAMPING_RATIO_LOW_BOUNCY);
+                }
+            }
+
+            @Override
+            public void onChildDraw(@NonNull Canvas c, @NonNull RecyclerView recyclerView,
+                                    @NonNull RecyclerView.ViewHolder viewHolder,
+                                    float dX, float dY, int actionState, boolean isCurrentlyActive) {
+                super.onChildDraw(c, recyclerView, viewHolder, dX, dY, actionState, isCurrentlyActive);
+                if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && isCurrentlyActive) {
+                    // 2. MOVE ANIMATION: Dynamic velocity tilt/sway as you drag left/right
+                    float vx = dX - lastDx;
+                    lastDx = dX;
+                    float targetTilt = Math.max(-11f, Math.min(11f, vx * 0.65f));
+                    currentTilt += (targetTilt - currentTilt) * 0.25f;
+                    viewHolder.itemView.setRotation(currentTilt);
                 }
             }
 
             @Override
             public void clearView(@NonNull RecyclerView rv, @NonNull RecyclerView.ViewHolder viewHolder) {
                 super.clearView(rv, viewHolder);
+                // 3. DROP ANIMATION: Cushion squish + spring settle bounce + rotation reset
+                viewHolder.itemView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                 viewHolder.itemView.setElevation(0f);
                 viewHolder.itemView.setAlpha(1.0f);
+
+                SpringAnimation rotAnim = new SpringAnimation(
+                        viewHolder.itemView, DynamicAnimation.ROTATION, 0f);
+                rotAnim.getSpring()
+                        .setStiffness(SpringForce.STIFFNESS_MEDIUM)
+                        .setDampingRatio(SpringForce.DAMPING_RATIO_MEDIUM_BOUNCY);
+                rotAnim.start();
+
+                viewHolder.itemView.setScaleX(0.91f);
+                viewHolder.itemView.setScaleY(0.91f);
                 LiquidGlassHelper.springScale(viewHolder.itemView, 1.0f,
                         SpringForce.STIFFNESS_LOW, SpringForce.DAMPING_RATIO_MEDIUM_BOUNCY);
+
+                if (viewHolder instanceof GridAppAdapter.AppHolder && editMode) {
+                    ((GridAppAdapter.AppHolder) viewHolder).startJiggle();
+                }
                 if (listener != null) listener.onOrderChanged(pages);
             }
         };
@@ -149,20 +208,17 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
         private final List<AppInfo> items;
         private final OnAppActionListener listener;
         private final boolean editMode;
-        private final Runnable onMovedCallback;
         private ItemTouchHelper touchHelper;
 
         public GridAppAdapter(Context context, List<AppInfo> items, OnAppActionListener listener) {
-            this(context, items, listener, false, null);
+            this(context, items, listener, false);
         }
 
-        public GridAppAdapter(Context context, List<AppInfo> items, OnAppActionListener listener,
-                              boolean editMode, Runnable onMovedCallback) {
+        public GridAppAdapter(Context context, List<AppInfo> items, OnAppActionListener listener, boolean editMode) {
             this.context = context;
             this.items = items;
             this.listener = listener;
             this.editMode = editMode;
-            this.onMovedCallback = onMovedCallback;
         }
 
         public void setTouchHelper(ItemTouchHelper helper) {
@@ -189,20 +245,9 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
             LiquidGlassHelper.applySquircleClip(h.icon, 14f);
             LiquidGlassHelper.applySquircleClip(h.badge, 10f);
 
-            // Stop previous jiggle if recycled
-            if (h.jiggleAnim != null) {
-                h.jiggleAnim.cancel();
-                h.jiggleAnim = null;
-                h.itemView.setRotation(0f);
-            }
-
+            h.pauseJiggle();
             if (editMode) {
-                h.jiggleAnim = ObjectAnimator.ofFloat(h.itemView, "rotation", -2.2f, 2.2f);
-                h.jiggleAnim.setDuration(140);
-                h.jiggleAnim.setRepeatMode(ValueAnimator.REVERSE);
-                h.jiggleAnim.setRepeatCount(ValueAnimator.INFINITE);
-                h.jiggleAnim.start();
-
+                h.startJiggle();
                 h.itemView.setOnTouchListener((v, ev) -> {
                     if (ev.getAction() == MotionEvent.ACTION_DOWN && touchHelper != null) {
                         touchHelper.startDrag(h);
@@ -289,12 +334,30 @@ public class HomePageAdapter extends RecyclerView.Adapter<HomePageAdapter.PageHo
             final TextView badge;
             final TextView folderGlyph;
             ObjectAnimator jiggleAnim;
+
             AppHolder(@NonNull View itemView) {
                 super(itemView);
                 icon = itemView.findViewById(R.id.appIcon);
                 label = itemView.findViewById(R.id.appLabel);
                 badge = itemView.findViewById(R.id.appBadge);
                 folderGlyph = itemView.findViewById(R.id.folderGlyph);
+            }
+
+            void startJiggle() {
+                pauseJiggle();
+                jiggleAnim = ObjectAnimator.ofFloat(itemView, "rotation", -2.2f, 2.2f);
+                jiggleAnim.setDuration(145);
+                jiggleAnim.setRepeatMode(ValueAnimator.REVERSE);
+                jiggleAnim.setRepeatCount(ValueAnimator.INFINITE);
+                jiggleAnim.start();
+            }
+
+            void pauseJiggle() {
+                if (jiggleAnim != null) {
+                    jiggleAnim.cancel();
+                    jiggleAnim = null;
+                }
+                itemView.setRotation(0f);
             }
         }
     }
